@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Dark Survival AI Frontier</title>
+<style>
+body{margin:0;overflow:hidden;background:#17232b;color:white;font-family:Arial}
+#hud{position:fixed;top:10px;left:10px;right:10px;z-index:2;pointer-events:none}
+.panel{background:#101820dd;padding:12px;border-radius:12px;margin-bottom:8px}
+#buttons{position:fixed;bottom:15px;right:10px;display:flex;flex-wrap:wrap;gap:6px;z-index:3}
+button{background:#304b3e;color:white;border:1px solid #82978c;padding:12px;border-radius:10px;font-weight:bold}
+#stick{position:fixed;bottom:20px;left:15px;width:110px;height:110px;border:2px solid #aaa;border-radius:50%;z-index:3}
+#nub{width:40px;height:40px;background:#ddd;border-radius:50%;position:absolute;left:33px;top:33px}
+#menu{position:fixed;inset:0;background:#101820ed;z-index:5;display:grid;place-items:center;text-align:center}
+#menu button{padding:16px 35px}
+</style>
+</head>
+<body>
+<div id="hud">
+<div class="panel">
+DAY: <span id="day">1</span> |
+FOOD: <span id="food">50</span> |
+WOOD: <span id="wood">45</span> |
+METAL: <span id="metal">20</span> |
+BASE HP: <span id="hp">100</span>
+</div>
+<div class="panel" id="bots">AI Survivors: 4</div>
+</div>
+
+<div id="stick"><div id="nub"></div></div>
+<div id="buttons">
+<button onclick="gather()">GATHER</button>
+<button onclick="build()">BUILD</button>
+<button onclick="recruit()">RECRUIT</button>
+<button onclick="attack()">ATTACK</button>
+<button onclick="nextDay()">NEXT DAY</button>
+<button onclick="saveGame()">SAVE</button>
+</div>
+
+<div id="menu">
+<div>
+<h1>🌑 DARK SURVIVAL</h1>
+<h2>AI FRONTIER</h2>
+<p>Single Player Survival Strategy</p>
+<button onclick="startGame()">START GAME</button>
+</div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r152/three.min.js"></script>
+<script>
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(0x17232b);
+scene.fog=new THREE.Fog(0x17232b,20,65);
+
+const camera=new THREE.PerspectiveCamera(60,innerWidth/innerHeight,.1,100);
+const renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(innerWidth,innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+document.body.appendChild(renderer.domElement);
+
+scene.add(new THREE.HemisphereLight(0xffffff,0x35402d,2));
+const sun=new THREE.DirectionalLight(0xffffff,2);
+sun.position.set(-10,20,10);
+scene.add(sun);
+
+const material=(color)=>new THREE.MeshStandardMaterial({color});
+function block(x,y,z,w,h,d,color){
+const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),material(color));
+m.position.set(x,y,z);
+m.castShadow=true;
+scene.add(m);
+return m;
+}
+
+const ground=new THREE.Mesh(
+new THREE.PlaneGeometry(100,100),
+material(0x40543c));
+ground.rotation.x=-Math.PI/2;
+scene.add(ground);
+
+function character(x,z,color){
+const g=new THREE.Group();
+const body=new THREE.Mesh(new THREE.CapsuleGeometry(.35,.7,4,8),material(color));
+body.position.y=.8;
+g.add(body);
+const head=new THREE.Mesh(new THREE.SphereGeometry(.23),material(0xd5b69b));
+head.position.y=1.4;
+g.add(head);
+g.position.set(x,0,z);
+scene.add(g);
+return g;
+}
+
+const player=character(0,5,0x2696c5);
+block(0,.7,0,5,1.4,5,0x64747c);
+
+let state={
+day:1,food:50,wood:45,metal:20,hp:100,
+bots:[],enemies:[],resources:[],walls:0
+};
+
+const roles=[
+"Scavenger","Guard","Builder","Medic",
+"Scout","Hunter","Engineer"
+];
+
+function addBot(iq){
+const bot=character(
+Math.random()*8-4,
+-5+Math.random()*4,
+new THREE.Color().setHSL(iq/10,.5,.55)
+);
+state.bots.push({
+mesh:bot,
+iq:iq,
+role:roles[Math.floor(Math.random()*roles.length)],
+task:"Waiting",
+alive:true
+});
+}
+
+[1,2,4,6].forEach(addBot);
+
+function addEnemy(x,z){
+state.enemies.push({
+mesh:character(x,z,0x89949a),
+hp:50,
+alive:true
+});
+}
+
+for(let i=0;i<5;i++)addEnemy(15+i*2,-12+i*2);
+
+function addResource(x,z,type){
+let color=type==="wood"?0x347344:
+type==="metal"?0x9aa4ae:0xc5a54c;
+const obj=new THREE.Mesh(
+new THREE.DodecahedronGeometry(.8),
+material(color)
+);
+obj.position.set(x,.8,z);
+scene.add(obj);
+state.resources.push({x,z,type,obj,taken:false});
+}
+
+for(let i=0;i<15;i++){
+addResource(
+Math.random()*40-20,
+Math.random()*40-20,
+["wood","metal","food"][i%3]
+);
+}
+
+function update(){
+document.getElementById("day").textContent=state.day;
+document.getElementById("food").textContent=state.food;
+document.getElementById("wood").textContent=state.wood;
+document.getElementById("metal").textContent=state.metal;
+document.getElementById("hp").textContent=state.hp;
+document.getElementById("bots").textContent=
+"AI Survivors: "+state.bots.filter(b=>b.alive).length+
+" | Enemies: "+state.enemies.filter(e=>e.alive).length;
+}
+
+function gather(){
+let best=null,dist=4;
+state.resources.forEach(r=>{
+let d=Math.hypot(player.position.x-r.x,player.position.z-r.z);
+if(!r.taken&&d<dist){best=r;dist=d}
+});
+if(!best)return alert("Move closer to resources!");
+best.taken=true;
+best.obj.visible=false;
+if(best.type==="wood")state.wood+=10;
+if(best.type==="metal")state.metal+=6;
+if(best.type==="food")state.food+=10;
+update();
+}
+
+function build(){
+if(state.wood<10)return alert("Not enough wood!");
+state.wood-=10;
+state.walls++;
+block(
+Math.random()*5-2,.7,
+Math.random()*5-2,1.5,1.4,.4,0x967b59
+);
+state.hp=Math.min(150,state.hp+5);
+update();
+}
+
+function recruit(){
+if(state.food<15)return alert("Not enough food!");
+state.food-=15;
+addBot(Math.ceil(Math.random()*7));
+update();
+}
+
+function attack(){
+let enemy=state.enemies.find(e=>
+e.alive&&Math.hypot(
+e.mesh.position.x-player.position.x,
+e.mesh.position.z-player.position.z
+)<5
+);
+if(!enemy)return alert("No enemy nearby!");
+enemy.hp-=25;
+if(enemy.hp<=0){
+enemy.alive=false;
+enemy.mesh.visible=false;
+state.metal+=3;
+}
+update();
+}
+
+function nextDay(){
+state.day++;
+state.bots.forEach(bot=>{
+if(!bot.alive)return;
+if(bot.iq>=6){
+state.wood+=5;
+state.food+=3;
+bot.task="Strategic gathering";
+}else if(bot.iq>=4){
+state.food+=4;
+state.wood+=2;
+bot.task="Resource management";
+}else if(bot.iq>=2){
+state.food+=2;
+bot.task="Basic scavenging";
+}else{
+bot.task="Wandering";
+}
+});
+state.food=Math.max(0,state.food-state.bots.length);
+state.hp=Math.max(0,state.hp-(5+state.enemies.filter(e=>e.alive).length-state.walls));
+if(state.day%2===0){
+for(let i=0;i<3+state.day;i++){
+addEnemy(20+Math.random()*10,Math.random()*30-15);
+}
+}
+update();
+}
+
+function saveGame(){
+localStorage.setItem("darkSurvivalSave",JSON.stringify({
+...state,
+bots:state.bots.map(b=>({
+iq:b.iq,role:b.role,task:b.task,alive:b.alive,
+x:b.mesh.position.x,z:b.mesh.position.z
+})),
+resources:state.resources.map(r=>({
+x:r.x,z:r.z,type:r.type,taken:r.taken
+})),
+enemies:state.enemies.map(e=>({
+x:e.mesh.position.x,z:e.mesh.position.z,
+hp:e.hp,alive:e.alive
+}))
+}));
+alert("Game saved!");
+}
+
+function startGame(){
+document.getElementById("menu").style.display="none";
+}
+
+let joy={x:0,y:0},drag=false;
+const stick=document.getElementById("stick");
+const nub=document.getElementById("nub");
+
+stick.addEventListener("pointerdown",e=>{
+drag=true;
+stick.setPointerCapture(e.pointerId);
+moveJoy(e);
+});
+stick.addEventListener("pointermove",e=>{
+if(drag)moveJoy(e);
+});
+function moveJoy(e){
+const r=stick.getBoundingClientRect();
+let x=e.clientX-r.left-r.width/2;
+let y=e.clientY-r.top-r.height/2;
+let d=Math.hypot(x,y);
+if(d>40){x*=40/d;y*=40/d}
+joy.x=x/40;
+joy.y=y/40;
+nub.style.transform=`translate(${x}px,${y}px)`;
+}
+function stop(){
+drag=false;
+joy={x:0,y:0};
+nub.style.transform="";
+}
+stick.addEventListener("pointerup",stop);
+stick.addEventListener("pointercancel",stop);
+
+function animate(){
+requestAnimationFrame(animate);
+const dt=.016;
+
+player.position.x+=joy.x*dt*7;
+player.position.z+=joy.y*dt*7;
+
+state.bots.forEach((bot,i)=>{
+if(!bot.alive)return;
+const x=Math.sin(Date.now()*.0002+i)*4;
+const z=-5+Math.cos(Date.now()*.0002+i)*3;
+bot.mesh.position.x+=(x-bot.mesh.position.x)*dt*.4;
+bot.mesh.position.z+=(z-bot.mesh.position.z)*dt*.4;
+});
+
+state.enemies.forEach(enemy=>{
+if(!enemy.alive)return;
+const dx=player.position.x-enemy.mesh.position.x;
+const dz=player.position.z-enemy.mesh.position.z;
+const d=Math.hypot(dx,dz);
+if(d>1.5){
+enemy.mesh.position.x+=dx/d*dt*.4;
+enemy.mesh.position.z+=dz/d*dt*.4;
+}
+});
+
+camera.position.lerp(
+new THREE.Vector3(
+player.position.x+10,14,player.position.z+15
+),.08
+);
+camera.lookAt(player.position);
+renderer.render(scene,camera);
+}
+
+animate();
+
+window.addEventListener("resize",()=>{
+camera.aspect=innerWidth/innerHeight;
+camera.updateProjectionMatrix();
+renderer.setSize(innerWidth,innerHeight);
+});
+
+update();
+</script>
+</body>
+</html>
